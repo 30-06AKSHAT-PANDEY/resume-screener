@@ -1,0 +1,82 @@
+version: '3.9'
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: screener-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE: resume_screener
+      MYSQL_USER: screener
+      MYSQL_PASSWORD: screener123
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  python-bridge:
+    build:
+      context: ./python-bridge
+      dockerfile: Dockerfile
+    container_name: screener-python-bridge
+    restart: unless-stopped
+    ports:
+      - "5001:5001"
+    environment:
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - LLM_PROVIDER=${LLM_PROVIDER:-openai}
+      - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-openai}
+      - FAISS_INDEX_PATH=/app/faiss_index/index
+    volumes:
+      - faiss_data:/app/faiss_index
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+
+    container_name: screener-backend
+    restart: unless-stopped
+
+    ports:
+      - "8080:8080"
+
+    depends_on:
+      mysql:
+        condition: service_healthy
+      python-bridge:
+        condition: service_started
+
+    environment:
+      SPRING_DATASOURCE_URL: "jdbc:mysql://mysql:3306/resume_screener?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+      SPRING_DATASOURCE_USERNAME: "screener"
+      SPRING_DATASOURCE_PASSWORD: "screener123"
+      APP_PYTHON_BRIDGE_URL: "http://python-bridge:5001"
+      APP_JWT_SECRET: "change-this-secret-in-production"
+      APP_OPENAI_API_KEY: "${OPENAI_API_KEY}"
+
+    volumes:
+      - uploads_data:/app/uploads
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: screener-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+
+volumes:
+  mysql_data:
+  faiss_data:
+  uploads_data:
